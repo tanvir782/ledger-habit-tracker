@@ -19,6 +19,22 @@ export function dayLetter(year: number, month: number, day: number) {
   return letters[new Date(year, month, day).getDay()];
 }
 
+export type WeekChunk = { weekNumber: number; days: number[] };
+
+// Splits the month into WEEK 1, WEEK 2... chunks of 7 calendar days
+export function weekChunks(daysCount: number): WeekChunk[] {
+  const chunks: WeekChunk[] = [];
+  for (let start = 1; start <= daysCount; start += 7) {
+    const days: number[] = [];
+    for (let d = start; d < start + 7 && d <= daysCount; d++) days.push(d);
+    chunks.push({ weekNumber: chunks.length + 1, days });
+  }
+  return chunks;
+}
+
+export const weekColors = ["week1", "week2", "week3", "week4", "week5"] as const;
+
+
 // Longest run of consecutive completed days ending today (or most recent log)
 export function currentStreak(datesDone: Set<string>): number {
   let streak = 0;

@@ -3,16 +3,35 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
-import { daysInMonth, monthLabel } from "@/lib/dates";
+import { daysInMonth, monthLabel, weekChunks, weekColors } from "@/lib/dates";
+import {
+  buildDoneDatesByHabit,
+  dailyTrend,
+  weeklyCompletion,
+  rankedHabits,
+} from "@/lib/stats";
 import AddHabitForm from "@/components/AddHabitForm";
-import HabitRow from "@/components/HabitRow";
+import HabitGridTable from "@/components/HabitGridTable";
+import Donut from "@/components/Donut";
+import TrendChart from "@/components/TrendChart";
+import WeekBarChart from "@/components/WeekBarChart";
+import TopHabitsTable from "@/components/TopHabitsTable";
+import StreakPanel from "@/components/StreakPanel";
 
 type Habit = { id: string; name: string; sort_order: number };
 type LogRow = { habit_id: string; log_date: string; done: boolean };
 
+const DONUT_TEXT: Record<string, string> = {
+  week1: "text-week1",
+  week2: "text-week2",
+  week3: "text-week3",
+  week4: "text-week4",
+  week5: "text-week5",
+};
+
 export default function Dashboard() {
   const router = useRouter();
-  const [userEmail, setUserEmail] = useState<string>("");
+  const [userEmail, setUserEmail] = useState("");
   const [habits, setHabits] = useState<Habit[]>([]);
   const [logs, setLogs] = useState<LogRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -21,6 +40,7 @@ export default function Dashboard() {
   const year = now.getFullYear();
   const month = now.getMonth();
   const daysCount = daysInMonth(year, month);
+  const daysSoFar = Math.min(now.getDate(), daysCount);
 
   useEffect(() => {
     async function load() {
@@ -48,22 +68,33 @@ export default function Dashboard() {
     load();
   }, [router]);
 
-  const doneDatesByHabit = useMemo(() => {
-    const map: Record<string, Set<string>> = {};
-    for (const habit of habits) map[habit.id] = new Set();
-    for (const log of logs) {
-      if (!map[log.habit_id]) map[log.habit_id] = new Set();
-      map[log.habit_id].add(log.log_date);
-    }
-    return map;
-  }, [habits, logs]);
+  const doneDatesByHabit = useMemo(
+    () => buildDoneDatesByHabit(habits, logs),
+    [habits, logs]
+  );
+
+  const trend = useMemo(
+    () => dailyTrend(habits, doneDatesByHabit, year, month, daysCount),
+    [habits, doneDatesByHabit, year, month, daysCount]
+  );
+
+  const weekly = useMemo(
+    () => weeklyCompletion(habits, doneDatesByHabit, year, month, daysCount),
+    [habits, doneDatesByHabit, year, month, daysCount]
+  );
+
+  const ranked = useMemo(
+    () => rankedHabits(habits, doneDatesByHabit, daysSoFar),
+    [habits, doneDatesByHabit, daysSoFar]
+  );
 
   const overallCompletion = useMemo(() => {
     if (habits.length === 0) return 0;
-    const totalPossible = habits.length * new Date().getDate();
-    const totalDone = logs.length;
-    return Math.round((totalDone / totalPossible) * 100);
-  }, [habits, logs]);
+    const totalPossible = habits.length * daysSoFar;
+    return totalPossible > 0 ? Math.round((logs.length / totalPossible) * 100) : 0;
+  }, [habits, logs, daysSoFar]);
+
+  const topHabit = ranked[0];
 
   async function addHabit(name: string) {
     const { data: sessionData } = await supabase.auth.getSession();
@@ -121,9 +152,12 @@ export default function Dashboard() {
     );
   }
 
+  const chunks = weekChunks(daysCount);
+
   return (
-    <main className="mx-auto max-w-3xl px-6 py-12">
-      <header className="mb-8 flex items-start justify-between border-b-2 border-ink pb-4">
+    <main className="mx-auto max-w-[1400px] px-8 py-10">
+      {/* Header */}
+      <header className="mb-6 flex items-start justify-between border-b-2 border-ink pb-4">
         <div>
           <p className="font-mono text-xs uppercase tracking-[0.3em] text-inkFaint">
             {monthLabel(year, month)}
@@ -141,40 +175,85 @@ export default function Dashboard() {
         </div>
       </header>
 
-      <section className="mb-8 flex items-center gap-6">
-        <span className="stamp h-16 w-16 font-mono text-sm text-ink">
-          {overallCompletion}%
-        </span>
-        <p className="text-sm text-inkFaint">
-          Monthly completion across {habits.length} habit
-          {habits.length === 1 ? "" : "s"}.
-        </p>
+      {/* Top stats row: trend chart + donuts */}
+      <section className="mb-8 grid grid-cols-1 gap-4 lg:grid-cols-[1fr_auto]">
+        <div className="rounded-sm border border-line bg-paperDark/40 p-5">
+          <p className="mb-2 font-mono text-xs uppercase tracking-widest text-inkFaint">
+            Monthly Trend
+          </p>
+          <TrendChart data={trend} />
+        </div>
+        <div className="flex items-center gap-6 rounded-sm border border-line bg-paperDark/40 p-5">
+          <Donut percent={overallCompletion} colorClassName="text-rust" label="Completion" />
+          <Donut
+            percent={topHabit?.percent ?? 0}
+            colorClassName="text-moss"
+            label={topHabit ? topHabit.name.slice(0, 12) : "Top habit"}
+          />
+        </div>
       </section>
 
-      <section className="mb-8">
+      {/* Weekly bar charts */}
+      {habits.length > 0 && (
+        <section className="mb-8 grid grid-cols-2 gap-3 rounded-sm border border-line bg-paperDark/30 p-5 sm:grid-cols-3 lg:grid-cols-5">
+          {chunks.map((chunk, i) => {
+            const data = trend.filter((t) => chunk.days.includes(t.day));
+            return (
+              <WeekBarChart
+                key={chunk.weekNumber}
+                weekNumber={chunk.weekNumber}
+                colorKey={weekColors[i % weekColors.length]}
+                data={data}
+              />
+            );
+          })}
+        </section>
+      )}
+
+      {/* Weekly completion donuts */}
+      {habits.length > 0 && (
+        <section className="mb-8 flex flex-wrap justify-center gap-6 rounded-sm border border-line bg-paperDark/30 p-5">
+          {weekly.map((w, i) => (
+            <Donut
+              key={w.weekNumber}
+              percent={w.percent}
+              size={80}
+              strokeWidth={7}
+              colorClassName={DONUT_TEXT[weekColors[i % weekColors.length]]}
+              label={`Week ${w.weekNumber}`}
+            />
+          ))}
+        </section>
+      )}
+
+      {/* Add habit */}
+      <section className="mb-6">
         <AddHabitForm onAdd={addHabit} />
       </section>
 
-      <section>
-        {habits.length === 0 ? (
-          <p className="py-12 text-center font-mono text-sm text-inkFaint">
-            No entries yet. Add the first habit you want to keep.
-          </p>
-        ) : (
-          habits.map((habit, i) => (
-            <HabitRow
-              key={habit.id}
-              index={i}
-              name={habit.name}
+      {/* Main body: grid + sidebar */}
+      <section className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_320px]">
+        <div>
+          {habits.length === 0 ? (
+            <p className="rounded-sm border border-line bg-paperDark/30 py-16 text-center font-mono text-sm text-inkFaint">
+              No entries yet. Add the first habit you want to keep.
+            </p>
+          ) : (
+            <HabitGridTable
+              habits={habits}
               year={year}
               month={month}
               daysCount={daysCount}
-              doneDates={doneDatesByHabit[habit.id] ?? new Set()}
-              onToggle={(iso, next) => toggleDay(habit.id, iso, next)}
-              onDelete={() => deleteHabit(habit.id)}
+              doneDatesByHabit={doneDatesByHabit}
+              onToggle={toggleDay}
+              onDelete={deleteHabit}
             />
-          ))
-        )}
+          )}
+        </div>
+        <div className="space-y-6">
+          <TopHabitsTable habits={ranked} />
+          <StreakPanel habits={ranked} />
+        </div>
       </section>
     </main>
   );

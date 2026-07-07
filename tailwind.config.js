@@ -15,6 +15,11 @@ module.exports = {
         moss: "#5C6B4F",
         brass: "#A8863F",
         line: "#C9C0AC",
+        week1: "#7C93C9",
+        week2: "#C97B9C",
+        week3: "#5FA394",
+        week4: "#D9A756",
+        week5: "#9B7EBD",
       },
       fontFamily: {
         display: ["Fraunces", "Georgia", "serif"],
